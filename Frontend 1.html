@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>HelpDesk Mini</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <h1>🎫 HelpDesk Mini</h1>
+
+  <label for="role">Select Role:</label>
+  <select id="role">
+    <option value="user">User</option>
+    <option value="agent">Agent</option>
+    <option value="admin">Admin</option>
+  </select>
+
+  <section id="new-ticket">
+    <h2>Create New Ticket</h2>
+    <input id="title" placeholder="Enter Title"><br>
+    <textarea id="desc" placeholder="Enter Description"></textarea><br>
+    <input id="sla" type="number" placeholder="SLA in minutes"><br>
+    <button id="createBtn">Create Ticket</button>
+  </section>
+
+  <hr>
+
+  <input id="search" placeholder="Search tickets..." oninput="loadTickets()">
+
+  <h2>Tickets</h2>
+  <ul id="ticketList"></ul>
+
+  <section id="details" style="display: none;">
+    <h2>Ticket Details</h2>
+    <div id="ticketInfo"></div>
+
+    <h3>Comments</h3>
+    <ul id="commentList"></ul>
+
+    <textarea id="cmt" placeholder="Write a comment..."></textarea><br>
+    <button id="addCommentBtn">Add Comment</button>
+    <button id="closeBtn">Close Ticket</button>
+    <button id="backBtn">Back</button>
+
+    <h4>Timeline</h4>
+    <ul id="historyList"></ul>
+  </section>
+
+  <script>
+    const API_BASE_URL = "https://non-uniform-tran-silient-eufemia.ngrok-free.app";
+    let currentTicket = null;
+
+    async function createTicket() {
+      const title = document.getElementById("title").value.trim();
+      const desc = document.getElementById("desc").value.trim();
+      const sla = document.getElementById("sla").value;
+      const role = document.getElementById("role").value;
+
+      if (!title || !desc) {
+        alert("Please enter title and description!");
+        return;
+      }
+
+      try {
+        await fetch(`${API_BASE_URL}/api/tickets`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            description: desc,
+            sla_minutes: Number(sla) || 60,
+            role
+          })
+        });
+
+        document.getElementById("title").value = "";
+        document.getElementById("desc").value = "";
+        document.getElementById("sla").value = "";
+        loadTickets();
+      } catch (err) {
+        console.error("Error creating ticket:", err);
+      }
+    }
+
+    async function loadTickets(offset = 0, limit = 10) {
+      const search = document.getElementById("search").value.trim();
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/tickets?search=${search}&offset=${offset}&limit=${limit}`);
+        const data = await res.json();
+        const list = document.getElementById("ticketList");
+        list.innerHTML = "";
+
+        if (data.tickets.length === 0) {
+          list.innerHTML = "<li>No tickets found.</li>";
+          return;
+        }
+
+        data.tickets.forEach(t => {
+          const item = document.createElement("li");
+          item.innerHTML = `
+            <strong>${t.title}</strong> - ${t.status}
+            ${t.breached ? "⚠️ SLA" : "✅"}
+            <button onclick="viewTicket(${t.id})">View</button>
+          `;
+          list.appendChild(item);
+        });
+      } catch (err) {
+        console.error("Error loading tickets:", err);
+      }
+    }
+
+    async function viewTicket(id) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/tickets/${id}`);
+        const t = await res.json();
+        currentTicket = t;
+
+        document.getElementById("details").style.display = "block";
+        document.getElementById("ticketList").style.display = "none";
+        document.getElementById("new-ticket").style.display = "none";
+
+        document.getElementById("ticketInfo").innerHTML = `
+          <strong>${t.title}</strong><br>
+          ${t.description}<br>
+          Status: ${t.status}<br>
+          SLA: ${t.breached ? "⚠️ Breached" : "✅ OK"}<br>
+          Version: ${t.version}
+        `;
+
+        document.getElementById("commentList").innerHTML =
+          t.comments.map(c => `<li>${c.role}: ${c.text}</li>`).join("");
+
+        document.getElementById("historyList").innerHTML =
+          t.history.map(h => `<li>${h}</li>`).join("");
+      } catch (err) {
+        console.error("Error viewing ticket:", err);
+      }
+    }
+
+    async function addComment() {
+      const text = document.getElementById("cmt").value.trim();
+      const role = document.getElementById("role").value;
+      if (!text) return;
+
+      try {
+        await fetch(`${API_BASE_URL}/api/tickets/${currentTicket.id}/comments`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, role })
+        });
+        document.getElementById("cmt").value = "";
+        viewTicket(currentTicket.id);
+      } catch (err) {
+        console.error("Error adding comment:", err);
+      }
+    }
+
+    async function closeTicket() {
+      const role = document.getElementById("role").value;
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/tickets/${currentTicket.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: "closed",
+            version: currentTicket.version,
+            role
+          })
+        });
+
+        if (res.status === 409) {
+          alert("Conflict: Refresh ticket and try again.");
+        } else {
+          await res.json();
+          hideDetails();
+          loadTickets();
+        }
+      } catch (err) {
+        console.error("Error closing ticket:", err);
+      }
+    }
+
+    function hideDetails() {
+      document.getElementById("details").style.display = "none";
+      document.getElementById("ticketList").style.display = "block";
+      document.getElementById("new-ticket").style.display = "block";
+    }
+
+    document.getElementById("createBtn").addEventListener("click", createTicket);
+    document.getElementById("addCommentBtn").addEventListener("click", addComment);
+    document.getElementById("closeBtn").addEventListener("click", closeTicket);
+    document.getElementById("backBtn").addEventListener("click", hideDetails);
+
+    loadTickets();
+  </script>
+</body>
+</html>
